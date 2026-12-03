@@ -9,6 +9,8 @@ name: salvium-libs
 # are not built by this workflow.
 
 on:
+  push:
+    branches: [ci-test-salvium]
   pull_request:
     paths:
       - "patches/**"
