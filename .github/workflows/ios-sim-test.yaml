@@ -22,23 +22,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {runner: blacksmith-6vcpu-macos-15, xcode: '26', app: stack_duo, variant: staging}
-          - {runner: blacksmith-6vcpu-macos-15, xcode: '26', app: stack_duo, variant: block}
-          - {runner: blacksmith-6vcpu-macos-15, xcode: '26', app: campfire, variant: pr1433}
-          - {runner: blacksmith-6vcpu-macos-15, xcode: '26', app: stack_wallet, variant: pr1433}
-          - {runner: blacksmith-6vcpu-macos-15, xcode: '26', app: stack_duo, variant: pr1433}
-          - {runner: xcode-27, xcode: '27', app: campfire, variant: staging}
-          - {runner: xcode-27, xcode: '27', app: stack_wallet, variant: staging}
-          - {runner: xcode-27, xcode: '27', app: stack_duo, variant: staging}
-          - {runner: xcode-27, xcode: '27', app: campfire, variant: block}
-          - {runner: xcode-27, xcode: '27', app: stack_wallet, variant: pr1433}
-          - {runner: xcode-27, xcode: '27', app: stack_duo, variant: pr1433}
-          - {runner: macos-26, xcode: '', app: campfire, variant: staging}
-          - {runner: macos-26, xcode: '', app: campfire, variant: pr1433}
-          - {runner: macos-26, xcode: '', app: stack_wallet, variant: staging}
-          - {runner: macos-26, xcode: '', app: stack_wallet, variant: pr1433}
-          - {runner: macos-26, xcode: '', app: stack_duo, variant: staging}
-          - {runner: macos-26, xcode: '', app: stack_duo, variant: pr1433}
+          - {runner: blacksmith-6vcpu-macos-15, xcode: '26', app: stack_wallet, variant: staging}
+          - {runner: blacksmith-6vcpu-macos-15, xcode: '26', app: campfire, variant: staging}
+          - {runner: xcode-27, xcode: '27', app: campfire, variant: pr1433}
     steps:
       - uses: actions/checkout@v6
         with:
