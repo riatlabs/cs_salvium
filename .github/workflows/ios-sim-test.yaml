@@ -1,0 +1,169 @@
+name: "iOS simulator test (temporary): Apple Silicon"
+
+# Question: which iOS *simulator* builds of current staging work, and does the
+# Podfile block of upstream PR 1433 (`EXCLUDED_ARCHS[sdk=iphonesimulator*] =
+# i386 x86_64`) or the complete PR change that?
+#
+# variant "staging": unchanged staging
+# variant "block"  : staging + only the Podfile block
+# variant "pr1433" : staging + the whole PR merged (docs conflict resolved to
+#                    staging), configured with STACK_IOS_SIMULATOR=1
+on:
+  push:
+    branches: [ci-ios-sim-test]
+  workflow_dispatch:
+
+jobs:
+  sim:
+    name: ${{ matrix.runner }} ${{ matrix.app }} ${{ matrix.variant }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: blacksmith-6vcpu-macos-15, xcode: '26', app: stack_duo, variant: staging}
+          - {runner: blacksmith-6vcpu-macos-15, xcode: '26', app: stack_duo, variant: block}
+          - {runner: blacksmith-6vcpu-macos-15, xcode: '26', app: campfire, variant: pr1433}
+          - {runner: blacksmith-6vcpu-macos-15, xcode: '26', app: stack_wallet, variant: pr1433}
+          - {runner: blacksmith-6vcpu-macos-15, xcode: '26', app: stack_duo, variant: pr1433}
+          - {runner: xcode-27, xcode: '27', app: campfire, variant: staging}
+          - {runner: xcode-27, xcode: '27', app: stack_wallet, variant: staging}
+          - {runner: xcode-27, xcode: '27', app: stack_duo, variant: staging}
+          - {runner: xcode-27, xcode: '27', app: campfire, variant: block}
+          - {runner: xcode-27, xcode: '27', app: stack_wallet, variant: pr1433}
+          - {runner: xcode-27, xcode: '27', app: stack_duo, variant: pr1433}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          repository: parasew/stack_wallet
+          ref: 7b954465b5f9e5bb19026a01a0556a1ed82c0bcc
+          fetch-depth: 0
+          submodules: recursive
+
+      - name: Merge upstream PR 1433
+        if: ${{ matrix.variant == 'pr1433' }}
+        run: |
+          git config user.name tester
+          git config user.email tester@example.invalid
+          git fetch https://github.com/cypherstack/stack_wallet.git pull/1433/head:pr1433
+          git merge --no-ff --no-commit pr1433 || true
+          git status --short | head -20
+          git checkout --ours docs/building.md
+          git add docs/building.md
+          git commit -q -m "test: merge PR 1433"
+          git log -1 --stat | head -20
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.90.0
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.2'
+          channel: 'stable'
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.24.13'
+
+      - name: Select Xcode
+        if: ${{ matrix.xcode != '' }}
+        run: |
+          X=$(ls -d /Applications/Xcode_${{ matrix.xcode }}*.app 2>/dev/null | sort -V | tail -1 || true)
+          if [ -n "$X" ]; then sudo xcode-select -s "$X"; else echo "no Xcode ${{ matrix.xcode }} app found, using the default"; fi
+          ls -d /Applications/Xcode*.app
+
+      - name: Host info
+        run: |
+          uname -m
+          sw_vers
+          xcodebuild -version
+          xcrun simctl list runtimes | head -8
+          git log -1 --format='%H %ad %s' --date=short
+
+      - name: Configure app
+        env:
+          STACK_IOS_SIMULATOR: ${{ matrix.variant == 'pr1433' && '1' || '' }}
+        run: |
+          cd scripts
+          bash prebuild.sh
+          echo "yes" | ./build_app.sh -v 0.0.0-simtest -b 1 -p ios -a "${{ matrix.app }}" -d -s
+
+      - name: Get dependencies
+        run: |
+          flutter pub get
+          dart tool/check_native_overrides.dart "${{ matrix.app }}"
+          grep -nE 'cs_monero_flutter_libs_ios|cs_wownero_flutter_libs_ios' -A4 pubspec.yaml | head -30
+
+      - name: Add the Podfile block
+        if: ${{ matrix.variant == 'block' }}
+        run: |
+          python3 - <<'PY'
+          p = 'ios/Podfile'
+          s = open(p).read()
+          needle = "    flutter_additional_ios_build_settings(target)\n"
+          add = needle + (
+              "    target.build_configurations.each do |config|\n"
+              "      config.build_settings['EXCLUDED_ARCHS[sdk=iphonesimulator*]'] = 'i386 x86_64'\n"
+              "    end\n"
+          )
+          assert needle in s
+          open(p, 'w').write(s.replace(needle, add, 1))
+          PY
+
+      - name: Podfile post_install as built
+        run: sed -n '/post_install/,$p' ios/Podfile
+
+      - name: Release build for the simulator (expected to be refused by Flutter)
+        continue-on-error: true
+        run: |
+          flutter build ios --simulator --release --no-codesign 2>&1 | tail -15
+
+      - name: Build for the simulator (debug)
+        run: |
+          set -o pipefail
+          flutter build ios --simulator --debug --no-codesign 2>&1 | tee build.log
+
+      - name: Inspect the app
+        if: ${{ always() }}
+        run: |
+          APP=build/ios/iphonesimulator/Runner.app
+          ls "$APP" | head -30
+          echo "bundle id: $(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist")"
+          for f in "$APP"/Runner "$APP"/Runner.debug.dylib "$APP"/Frameworks/*.framework/*; do
+            [ -f "$f" ] && echo "$(basename "$f"): $(lipo -archs "$f" 2>&1 | head -1)"
+          done | sort | uniq -c | sort -rn | head -40
+          echo "bundle-id warnings: $(grep -ciE 'invalid character in Bundle Identifier' build.log || true)"
+
+      - name: Run in the simulator
+        if: ${{ always() }}
+        continue-on-error: true
+        run: |
+          APP=build/ios/iphonesimulator/Runner.app
+          [ -d "$APP" ] || { echo "no app was built"; exit 1; }
+          BID=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist")
+          UDID=$(xcrun simctl list devices available | grep -m1 'iPhone' | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/')
+          echo "device $UDID"
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl install "$UDID" "$APP"
+          xcrun simctl launch "$UDID" "$BID"
+          sleep 45
+          echo "--- running processes of the app:"
+          xcrun simctl spawn "$UDID" launchctl list | grep -i "$BID" || echo "NOT RUNNING"
+          xcrun simctl io "$UDID" screenshot sim.png || true
+
+      - name: PR 1433 regression test
+        if: ${{ matrix.variant == 'pr1433' && always() }}
+        continue-on-error: true
+        run: flutter test test/tool/ios_simulator_config_test.dart 2>&1 | tail -20
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ always() }}
+        with:
+          name: sim-${{ matrix.runner }}-${{ matrix.app }}-${{ matrix.variant }}
+          path: |
+            build.log
+            sim.png
+          if-no-files-found: ignore
